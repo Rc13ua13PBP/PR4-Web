@@ -1,0 +1,770 @@
+openapi: 3.0.3
+info:
+  title: Замовлення API
+  version: 1.0.0
+  description: |
+    Навчальний REST API інтернет-магазину (практична робота 4, варіант 4).
+
+    Головний ресурс — **замовлення** з повним CRUD, допоміжні — **клієнти** і **товари у замовленні**.
+
+    * Версія API — у префіксі шляху: `/api/v1`.
+    * Списки повертають `{ data, meta }` з пагінацією (`page`, `limit` до 100) і сортуванням за білим списком полів
+      (`sort=-createdAt`: префікс `-` — за спаданням).
+    * Усі помилки мають єдиний формат `{ error: { code, message, requestId, details } }`.
+    * Операції зміни даних описано зі схемою безпеки `bearerAuth` (JWT). У навчальній версії сервер токен не перевіряє.
+  contact:
+    name: Бровинський Максим, група 23ПР2
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Локальний сервер розробки
+tags:
+  - name: Orders
+    description: Замовлення — головний ресурс
+  - name: Items
+    description: Товари у замовленні (вкладений ресурс)
+  - name: Customers
+    description: Клієнти
+
+paths:
+  /orders:
+    get:
+      tags: [Orders]
+      operationId: listOrders
+      summary: Список замовлень
+      description: Фільтри можна поєднувати. Сума `total` обчислюється з позицій замовлення.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/OrderSort'
+        - $ref: '#/components/parameters/Q'
+        - name: customerId
+          in: query
+          description: Лише замовлення цього клієнта
+          schema: { type: integer, minimum: 1 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/OrderStatus' }
+        - name: createdFrom
+          in: query
+          description: Створені не раніше цієї дати
+          schema: { type: string, format: date }
+        - name: createdTo
+          in: query
+          description: Створені не пізніше цієї дати
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Сторінка замовлень
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderPage' }
+              example:
+                data:
+                  - id: 3
+                    number: ORD-2026-0003
+                    customerId: 1
+                    status: new
+                    deliveryAddress: Одеса, вул. Пушкінська, 3
+                    deliveryDate: '2026-12-28'
+                    comment: Залишити біля дверей
+                    createdAt: '2026-12-10T08:45:00.000Z'
+                    updatedAt: '2026-12-10T08:45:00.000Z'
+                    itemsCount: 3
+                    total: 2616
+                meta: { page: 1, limit: 1, total: 4, pages: 4 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [Orders]
+      operationId: createOrder
+      summary: Створити замовлення
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderInput' }
+            example:
+              number: ORD-2026-0005
+              customerId: 2
+              deliveryAddress: Харків, вул. Сумська, 25
+              deliveryDate: '2027-01-15'
+              comment: Доставити після 18:00
+      responses:
+        '201':
+          description: Замовлення створено
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+              example:
+                id: 5
+                number: ORD-2026-0005
+                customerId: 2
+                status: new
+                deliveryAddress: Харків, вул. Сумська, 25
+                deliveryDate: '2027-01-15'
+                comment: Доставити після 18:00
+                createdAt: '2026-12-18T11:00:00.000Z'
+                updatedAt: '2026-12-18T11:00:00.000Z'
+                itemsCount: 0
+                total: 0
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      tags: [Orders]
+      operationId: getOrder
+      summary: Отримати замовлення
+      description: Повертає `ETag`. З `If-None-Match` і тим самим ETag відповідь буде `304` без тіла.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Замовлення
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+              example:
+                id: 1
+                number: ORD-2026-0001
+                customerId: 1
+                status: delivered
+                deliveryAddress: Одеса, вул. Дерибасівська, 10, кв. 5
+                deliveryDate: '2026-11-08'
+                comment: Подзвонити за годину
+                createdAt: '2026-11-05T10:00:00.000Z'
+                updatedAt: '2026-11-08T16:30:00.000Z'
+                itemsCount: 2
+                total: 2398
+        '304': { $ref: '#/components/responses/NotModified' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Orders]
+      operationId: replaceOrder
+      summary: Повністю замінити замовлення
+      description: |
+        Повна заміна: відсутні необов'язкові поля зникають (`comment`) або набувають типового значення (`status: new`).
+        Потрібен заголовок `If-Match` з поточним ETag (оптимістичне блокування).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderInput' }
+            example:
+              number: ORD-2026-0003
+              customerId: 1
+              status: paid
+              deliveryAddress: Одеса, вул. Пушкінська, 3
+              deliveryDate: '2026-12-30'
+      responses:
+        '200':
+          description: Замовлення замінено
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+    patch:
+      tags: [Orders]
+      operationId: updateOrder
+      summary: Частково змінити замовлення
+      description: Змінюються лише передані поля. `If-Match` необов'язковий, але якщо переданий — перевіряється.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IfMatchOptional'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderPatch' }
+            example:
+              status: shipped
+      responses:
+        '200':
+          description: Замовлення змінено
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+    delete:
+      tags: [Orders]
+      operationId: deleteOrder
+      summary: Видалити замовлення
+      description: Разом із замовленням видаляються всі його позиції.
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Замовлення видалено, тіла немає
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /orders/{orderId}/items:
+    parameters:
+      - $ref: '#/components/parameters/OrderIdNested'
+    get:
+      tags: [Items]
+      operationId: listOrderItems
+      summary: Позиції замовлення
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/ItemSort'
+      responses:
+        '200':
+          description: Сторінка позицій
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItemPage' }
+              example:
+                data:
+                  - { id: 1, orderId: 1, productName: Навушники бездротові, quantity: 1, unitPrice: 1899 }
+                  - { id: 2, orderId: 1, productName: Чохол для навушників, quantity: 2, unitPrice: 249.5 }
+                meta: { page: 1, limit: 10, total: 2, pages: 1 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Items]
+      operationId: addOrderItem
+      summary: Додати товар у замовлення
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ItemInput' }
+            example: { productName: Кабель USB-C, quantity: 2, unitPrice: 199.99 }
+      responses:
+        '201':
+          description: Позицію додано
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Item' }
+              example: { id: 8, orderId: 1, productName: Кабель USB-C, quantity: 2, unitPrice: 199.99 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /orders/{orderId}/items/{itemId}:
+    parameters:
+      - $ref: '#/components/parameters/OrderIdNested'
+      - $ref: '#/components/parameters/ItemId'
+    get:
+      tags: [Items]
+      operationId: getOrderItem
+      summary: Отримати позицію замовлення
+      security: []
+      responses:
+        '200':
+          description: Позиція
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Item' }
+              example: { id: 3, orderId: 2, productName: Клавіатура механічна, quantity: 1, unitPrice: 3450 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Items]
+      operationId: deleteOrderItem
+      summary: Видалити позицію із замовлення
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Позицію видалено, тіла немає
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /customers:
+    get:
+      tags: [Customers]
+      operationId: listCustomers
+      summary: Список клієнтів
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/CustomerSort'
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200':
+          description: Сторінка клієнтів
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerPage' }
+              example:
+                data:
+                  - { id: 2, name: Андрій Мельник, email: andrii.melnyk@example.com, createdAt: '2026-11-10T14:40:00.000Z' }
+                meta: { page: 1, limit: 1, total: 3, pages: 3 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [Customers]
+      operationId: createCustomer
+      summary: Створити клієнта
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerInput' }
+            example: { name: Петро Шевчук, email: petro.shevchuk@example.com, phone: '+380931234567' }
+      responses:
+        '201':
+          description: Клієнта створено
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+              example:
+                id: 4
+                name: Петро Шевчук
+                email: petro.shevchuk@example.com
+                phone: '+380931234567'
+                createdAt: '2026-12-18T11:05:00.000Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /customers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+    get:
+      tags: [Customers]
+      operationId: getCustomer
+      summary: Отримати клієнта
+      security: []
+      responses:
+        '200':
+          description: Клієнт
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+              example:
+                id: 1
+                name: Олена Коваль
+                email: olena.koval@example.com
+                phone: '+380501112233'
+                createdAt: '2026-11-02T09:15:00.000Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Customers]
+      operationId: deleteCustomer
+      summary: Видалити клієнта
+      description: Клієнта, у якого є замовлення, видалити не можна — `409 CUSTOMER_HAS_ORDERS`.
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Клієнта видалено, тіла немає
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /customers/{id}/orders:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+    get:
+      tags: [Customers, Orders]
+      operationId: listCustomerOrders
+      summary: Замовлення клієнта
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/OrderSort'
+      responses:
+        '200':
+          description: Сторінка замовлень клієнта
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT у заголовку `Authorization` (у навчальній версії сервер його не перевіряє)
+
+  parameters:
+    OrderId:
+      name: id
+      in: path
+      required: true
+      description: Ідентифікатор замовлення
+      schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      example: 1
+    OrderIdNested:
+      name: orderId
+      in: path
+      required: true
+      description: Ідентифікатор замовлення
+      schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      example: 1
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      description: Ідентифікатор позиції
+      schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      example: 1
+    CustomerId:
+      name: id
+      in: path
+      required: true
+      description: Ідентифікатор клієнта
+      schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      example: 1
+    Page:
+      name: page
+      in: query
+      description: Номер сторінки (від 1)
+      schema: { type: integer, minimum: 1, maximum: 9007199254740991, default: 1 }
+    Limit:
+      name: limit
+      in: query
+      description: Кількість записів на сторінці
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+    Q:
+      name: q
+      in: query
+      description: Пошук підрядка без урахування регістру
+      schema: { type: string, maxLength: 100 }
+    OrderSort:
+      name: sort
+      in: query
+      description: Поле сортування, префікс `-` — за спаданням; кілька полів через кому
+      schema:
+        type: string
+        default: -createdAt
+        pattern: '^-?(createdAt|number|total|deliveryDate|status)(,-?(createdAt|number|total|deliveryDate|status))*$'
+      example: -total
+    CustomerSort:
+      name: sort
+      in: query
+      description: Поле сортування, префікс `-` — за спаданням
+      schema:
+        type: string
+        default: name
+        pattern: '^-?(name|createdAt)(,-?(name|createdAt))*$'
+    ItemSort:
+      name: sort
+      in: query
+      description: Поле сортування, префікс `-` — за спаданням
+      schema:
+        type: string
+        default: id
+        pattern: '^-?(id|productName|quantity|unitPrice)(,-?(id|productName|quantity|unitPrice))*$'
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Поточний ETag ресурсу, отриманий з GET
+      schema: { type: string }
+      example: '"8d1f0c4b2a9e7f6d5c3b"'
+    IfMatchOptional:
+      name: If-Match
+      in: header
+      required: false
+      description: Поточний ETag ресурсу; якщо переданий і не збігається — 412
+      schema: { type: string }
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: ETag з попередньої відповіді; якщо збігається — 304 без тіла
+      schema: { type: string }
+
+  headers:
+    Location:
+      description: Адреса створеного ресурсу
+      schema: { type: string }
+      example: /api/v1/orders/5
+    ETag:
+      description: Версія представлення ресурсу (хеш від JSON)
+      schema: { type: string }
+      example: '"8d1f0c4b2a9e7f6d5c3b"'
+
+  schemas:
+    OrderStatus:
+      type: string
+      enum: [new, paid, shipped, delivered, cancelled]
+      description: 'Статус: нове, оплачене, відправлене, доставлене, скасоване'
+
+    OrderInput:
+      type: object
+      description: Тіло POST і PUT
+      additionalProperties: false
+      required: [number, customerId, deliveryAddress, deliveryDate]
+      properties:
+        number:
+          type: string
+          pattern: '^ORD-\d{4}-\d{4}$'
+          description: Унікальний номер замовлення
+          example: ORD-2026-0005
+        customerId:
+          type: integer
+          minimum: 1
+          example: 2
+        status:
+          allOf:
+            - $ref: '#/components/schemas/OrderStatus'
+          default: new
+        deliveryAddress:
+          type: string
+          minLength: 5
+          maxLength: 200
+          example: Харків, вул. Сумська, 25
+        deliveryDate:
+          type: string
+          format: date
+          description: Не раніше сьогоднішньої дати
+          example: '2027-01-15'
+        comment:
+          type: string
+          maxLength: 500
+          example: Доставити після 18:00
+
+    OrderPatch:
+      type: object
+      description: Тіло PATCH — усі поля необов'язкові, але потрібне хоча б одне
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        number: { $ref: '#/components/schemas/OrderInput/properties/number' }
+        customerId: { $ref: '#/components/schemas/OrderInput/properties/customerId' }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        deliveryAddress: { $ref: '#/components/schemas/OrderInput/properties/deliveryAddress' }
+        deliveryDate: { $ref: '#/components/schemas/OrderInput/properties/deliveryDate' }
+        comment: { $ref: '#/components/schemas/OrderInput/properties/comment' }
+
+    Order:
+      type: object
+      additionalProperties: false
+      required: [id, number, customerId, status, deliveryAddress, deliveryDate, createdAt, updatedAt, itemsCount, total]
+      properties:
+        id: { type: integer, minimum: 1, example: 1 }
+        number: { type: string, pattern: '^ORD-\d{4}-\d{4}$', example: ORD-2026-0001 }
+        customerId: { type: integer, minimum: 1, example: 1 }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        deliveryAddress: { type: string, example: 'Одеса, вул. Дерибасівська, 10, кв. 5' }
+        deliveryDate: { type: string, format: date, example: '2026-11-08' }
+        comment: { type: string, example: Подзвонити за годину }
+        createdAt: { type: string, format: date-time, example: '2026-11-05T10:00:00.000Z' }
+        updatedAt: { type: string, format: date-time, example: '2026-11-08T16:30:00.000Z' }
+        itemsCount: { type: integer, minimum: 0, description: Кількість позицій, example: 2 }
+        total: { type: number, minimum: 0, description: 'Сума за позиціями, грн (обчислюється)', example: 2398 }
+
+    OrderPage:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Order' }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+
+    CustomerInput:
+      type: object
+      additionalProperties: false
+      required: [name, email]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100, example: Петро Шевчук }
+        email: { type: string, format: email, maxLength: 254, description: Унікальний, example: petro.shevchuk@example.com }
+        phone: { type: string, pattern: '^\+?[0-9]{10,15}$', example: '+380931234567' }
+
+    Customer:
+      type: object
+      additionalProperties: false
+      required: [id, name, email, createdAt]
+      properties:
+        id: { type: integer, minimum: 1, example: 1 }
+        name: { type: string, example: Олена Коваль }
+        email: { type: string, format: email, example: olena.koval@example.com }
+        phone: { type: string, example: '+380501112233' }
+        createdAt: { type: string, format: date-time, example: '2026-11-02T09:15:00.000Z' }
+
+    CustomerPage:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Customer' }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+
+    ItemInput:
+      type: object
+      additionalProperties: false
+      required: [productName, quantity, unitPrice]
+      properties:
+        productName: { type: string, minLength: 2, maxLength: 100, example: Кабель USB-C }
+        quantity: { type: integer, minimum: 1, maximum: 1000, example: 2 }
+        unitPrice: { type: number, minimum: 0.01, maximum: 1000000, multipleOf: 0.01, example: 199.99 }
+
+    Item:
+      type: object
+      additionalProperties: false
+      required: [id, orderId, productName, quantity, unitPrice]
+      properties:
+        id: { type: integer, minimum: 1, example: 8 }
+        orderId: { type: integer, minimum: 1, example: 1 }
+        productName: { type: string, example: Кабель USB-C }
+        quantity: { type: integer, minimum: 1, example: 2 }
+        unitPrice: { type: number, example: 199.99 }
+
+    ItemPage:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Item' }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+
+    PageMeta:
+      type: object
+      additionalProperties: false
+      required: [page, limit, total, pages]
+      properties:
+        page: { type: integer, minimum: 1, example: 1 }
+        limit: { type: integer, minimum: 1, maximum: 100, example: 10 }
+        total: { type: integer, minimum: 0, description: 'Усього записів, що відповідають фільтрам', example: 4 }
+        pages: { type: integer, minimum: 1, description: Усього сторінок, example: 1 }
+
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, requestId]
+          properties:
+            code: { type: string, description: Машинний код помилки, example: VALIDATION_ERROR }
+            message: { type: string, example: Дані не пройшли перевірку }
+            requestId: { type: string, description: Ідентифікатор запиту для пошуку в журналі сервера }
+            details:
+              description: Подробиці (список полів з помилками або допустимі значення)
+              oneOf:
+                - type: array
+                  items:
+                    type: object
+                    required: [field, message]
+                    properties:
+                      field: { type: string }
+                      message: { type: string }
+                - type: object
+
+  responses:
+    BadRequest:
+      description: Некоректний запит (валідація, параметри, id)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            validation:
+              summary: Помилка валідації
+              value:
+                error:
+                  code: VALIDATION_ERROR
+                  message: Дані не пройшли перевірку
+                  requestId: 6f1c2a9e-3b4d-4e5f-8a7b-1c2d3e4f5a6b
+                  details:
+                    - { field: deliveryAddress, message: рядок від 5 до 200 символів }
+                    - { field: deliveryDate, message: дата доставки не може бути в минулому }
+            sort:
+              summary: Поле сортування поза білим списком
+              value:
+                error:
+                  code: INVALID_SORT
+                  message: Сортування за полем «price» не підтримується
+                  requestId: 0b9a8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d
+                  details: { allowed: [createdAt, number, total, deliveryDate, status] }
+    NotFound:
+      description: Ресурс не знайдено
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error:
+              code: ORDER_NOT_FOUND
+              message: Замовлення з id 999 не знайдено
+              requestId: 2d4f6a8c-0e1b-4c3d-8e5f-7a9b0c1d2e3f
+    Conflict:
+      description: Конфлікт зі станом сервера (дубль унікального поля або залежні дані)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error:
+              code: DUPLICATE_NUMBER
+              message: Замовлення з номером ORD-2026-0001 уже існує
+              requestId: 9e8d7c6b-5a4f-4e3d-2c1b-0a9f8e7d6c5b
+              details:
+                - { field: number, message: номер має бути унікальним }
+    PreconditionFailed:
+      description: ETag у `If-Match` не збігається з поточним — ресурс змінив хтось інший
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error:
+              code: PRECONDITION_FAILED
+              message: Ресурс змінився з моменту читання (ETag не збігається)
+              requestId: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+    PreconditionRequired:
+      description: Для PUT не передано `If-Match`
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error:
+              code: PRECONDITION_REQUIRED
+              message: Для PUT потрібен заголовок If-Match з поточним ETag
+              requestId: 5c4b3a2f-1e0d-4c9b-8a7f-6e5d4c3b2a1f
+    NotModified:
+      description: Ресурс не змінився з часу, на який вказує `If-None-Match`; тіла немає
+      headers:
+        ETag: { $ref: '#/components/headers/ETag' }
